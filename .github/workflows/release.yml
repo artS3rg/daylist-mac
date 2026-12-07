@@ -7,10 +7,10 @@ on:
         required: true
         type: string
       runner:
-        description: Apple Silicon runner image
+        description: macOS runner image
         type: choice
         default: macos-15
-        options: [macos-15, macos-26]
+        options: [macos-15, macos-26, macos-15-intel]
   push:
     branches: [main]
     tags: ['v*']
@@ -37,6 +37,13 @@ jobs:
           for asset in Angry.png Planner.png Laptop.png Painter.png Icon.png Daylist.icns; do
             test -s "$installed/Contents/Resources/$asset"
           done
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            # Keep the packaged app arm64. Use a native executable only in the
+            # extracted test copy when Apple Silicon runners are unavailable.
+            xcrun swiftc -swift-version 5 -parse-as-library -O -target x86_64-apple-macos13.0 Daylist.swift RichNotes.swift WakeReminders.swift -o "$installed/Contents/MacOS/Daylist"
+            codesign --force --sign - "$installed"
+            codesign --verify --strict "$installed"
+          fi
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$installed"
           "$installed/Contents/MacOS/Daylist" --check-background
           for slot in morning evening; do
@@ -53,7 +60,7 @@ jobs:
           open "$installed"
           sleep 3
           pgrep -x Daylist
-          xcrun swiftc -target arm64-apple-macos13.0 Tests/Visual/CheckWindow.swift -o "$RUNNER_TEMP/check-window"
+          xcrun swiftc -target "$(uname -m)-apple-macos13.0" Tests/Visual/CheckWindow.swift -o "$RUNNER_TEMP/check-window"
           "$RUNNER_TEMP/check-window" "$(pgrep -x Daylist | head -1)" "$RUNNER_TEMP/Daylist-window.png"
       - uses: actions/upload-artifact@v4
         if: always()
