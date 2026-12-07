@@ -11,7 +11,7 @@ func checkNotes() throws {
     doc.view.setSelectedRange(NSRange(location: 0, length: 4))
     let shortcuts: [(String, NSEvent.ModifierFlags, NoteShortcut)] = [
         ("b", .command, .bold), ("ш", .command, .italic), ("u", .command, .underline),
-        ("X", [.command, .shift], .strike), ("\u{F700}", [.command, .option], .larger)
+        ("X", [.command, .shift], .strike)
     ]
     for (key, flags, expected) in shortcuts {
         let shortcut = NoteShortcut.match(key: key, modifiers: flags)
@@ -20,6 +20,13 @@ func checkNotes() throws {
     }
     precondition(doc.hasChanges)
     precondition(NoteShortcut.match(key: "x", modifiers: .command) == nil)
+    let before = doc.view.attributedString().attribute(.font, at: 0, effectiveRange: nil) as! NSFont
+    let expectedSize = before.pointSize + 2
+    let larger = NoteShortcut.match(key: "\u{F700}", modifiers: [.command, .option])
+    precondition(larger == .larger)
+    doc.apply(.larger)
+    let bigger = doc.view.attributedString().attribute(.font, at: 0, effectiveRange: nil) as! NSFont
+    precondition(abs(bigger.pointSize - expectedSize) < 0.1, "Size after shortcut: \(bigger.pointSize), expected \(expectedSize)")
     doc.view.setSelectedRange(NSRange(location: 0, length: (doc.view.string as NSString).length))
     doc.apply(.numbered)
     precondition(doc.view.string == "1. Один\n2. Два 🐷")
@@ -32,7 +39,8 @@ func checkNotes() throws {
     precondition(traits.contains(.boldFontMask) && traits.contains(.italicFontMask))
     precondition((attrs[.underlineStyle] as? NSNumber)?.intValue == 1)
     precondition((attrs[.strikethroughStyle] as? NSNumber)?.intValue == 1)
-    precondition((attrs[.font] as? NSFont)?.pointSize == 16)
+    let persistedSize = (attrs[.font] as! NSFont).pointSize
+    precondition(abs(persistedSize - expectedSize) < 0.1, "Saved size: \(persistedSize), expected \(expectedSize)")
 
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
