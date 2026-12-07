@@ -147,12 +147,15 @@ final class NoteDocument: ObservableObject {
         focus()
         let range = view.selectedRange()
         guard range.length > 0 else { view.typingAttributes = change(view.typingAttributes); return }
-        let source = view.attributedString().attributedSubstring(from: range)
-        let result = NSMutableAttributedString(attributedString: source)
+        guard let storage = view.textStorage, view.shouldChangeText(in: range, replacementString: nil) else { return }
+        let source = storage.attributedSubstring(from: range)
+        storage.beginEditing()
         source.enumerateAttributes(in: NSRange(location: 0, length: source.length)) { attrs, run, _ in
-            result.setAttributes(change(attrs), range: run)
+            let destination = NSRange(location: range.location + run.location, length: run.length)
+            storage.setAttributes(change(attrs), range: destination)
         }
-        replace(range, with: result)
+        storage.endEditing()
+        view.didChangeText()
     }
 
     private func font(_ attrs: [NSAttributedString.Key: Any]) -> NSFont {
@@ -175,8 +178,14 @@ final class NoteDocument: ObservableObject {
             var next = attrs
             let original = self.font(attrs)
             let descriptor = original.fontDescriptor.addingAttributes([.size: size])
-            next[.font] = NSFont(descriptor: descriptor, size: size)
-                ?? NSFont.systemFont(ofSize: size)
+            if let resized = NSFont(descriptor: descriptor, size: size), resized.pointSize == size {
+                next[.font] = resized
+            } else {
+                let fallback = NSFont.systemFont(ofSize: size)
+                let manager = NSFontManager.shared
+                let traits = manager.traits(of: original).intersection([.boldFontMask, .italicFontMask])
+                next[.font] = traits.isEmpty ? fallback : manager.convert(fallback, toHaveTrait: traits)
+            }
             return next
         }
     }
