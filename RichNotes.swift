@@ -21,20 +21,69 @@ private func marker(in line: String) -> NSRange? {
     return range.location == NSNotFound ? nil : range
 }
 
+enum NoteShortcut: CaseIterable {
+    case bold, italic, underline, strike, bullet, numbered, link, clear, larger, smaller, left, center, right
+
+    private var key: String {
+        switch self {
+        case .bold: return "b"
+        case .italic: return "i"
+        case .underline: return "u"
+        case .strike: return "x"
+        case .bullet: return "8"
+        case .numbered: return "7"
+        case .link: return "k"
+        case .clear: return "0"
+        case .larger: return "\u{F700}"
+        case .smaller: return "\u{F701}"
+        case .left: return "1"
+        case .center: return "2"
+        case .right: return "3"
+        }
+    }
+
+    private var modifiers: NSEvent.ModifierFlags {
+        switch self {
+        case .bold, .italic, .underline, .link: return .command
+        case .strike: return [.command, .shift]
+        default: return [.command, .option]
+        }
+    }
+
+    var label: String {
+        let modifier = modifiers.contains(.shift) ? "⇧" : modifiers.contains(.option) ? "⌥" : ""
+        let symbol = self == .larger ? "↑" : self == .smaller ? "↓" : key.uppercased()
+        return modifier + "⌘" + symbol
+    }
+
+    static func match(key: String, modifiers: NSEvent.ModifierFlags) -> Self? {
+        let lower = key.lowercased()
+        let russianKeys = ["и": "b", "ш": "i", "г": "u", "ч": "x", "л": "k"]
+        let normalized = russianKeys[lower] ?? lower
+        let flags = modifiers.intersection([.command, .shift, .option, .control])
+        return allCases.first { $0.key == normalized && $0.modifiers == flags }
+    }
+}
+
 final class NotesTextView: NSTextView {
     weak var owner: NoteDocument?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if let owner, event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "b": owner.trait(.boldFontMask); return true
-            case "i": owner.trait(.italicFontMask); return true
-            case "u": owner.line(.underlineStyle); return true
-            default: break
-            }
-        }
+        if window?.firstResponder === self, applyShortcut(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
+
+    override func keyDown(with event: NSEvent) {
+        if !applyShortcut(event) { super.keyDown(with: event) }
+    }
+
+    private func applyShortcut(_ event: NSEvent) -> Bool {
+        guard let owner, let key = event.charactersIgnoringModifiers,
+              let shortcut = NoteShortcut.match(key: key, modifiers: event.modifierFlags) else { return false }
+        owner.apply(shortcut)
+        return true
+    }
+
     override func insertNewline(_ sender: Any?) {
         let selection = selectedRange()
         let text = string as NSString
@@ -57,7 +106,12 @@ final class NotesTextView: NSTextView {
 @MainActor
 final class NoteDocument: ObservableObject {
     let view = NotesTextView(frame: .zero)
+    @Published var addingLink = false
+    private let original: NSAttributedString
+    var hasChanges: Bool { !original.isEqual(to: view.attributedString()) }
+
     init(_ entry: Entry) {
+        original = entry.formattedNotes
         view.isRichText = true
         view.owner = self
         view.importsGraphics = false
@@ -70,7 +124,7 @@ final class NoteDocument: ObservableObject {
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
-        view.textStorage?.setAttributedString(entry.formattedNotes)
+        view.textStorage?.setAttributedString(original)
         if view.string.isEmpty { view.typingAttributes = [.font: NSFont.systemFont(ofSize: 14)] }
     }
 
@@ -121,6 +175,24 @@ final class NoteDocument: ObservableObject {
             var next = attrs
             next[.font] = NSFontManager.shared.convert(self.font(attrs), toSize: size)
             return next
+        }
+    }
+
+    func apply(_ shortcut: NoteShortcut) {
+        switch shortcut {
+        case .bold: trait(.boldFontMask)
+        case .italic: trait(.italicFontMask)
+        case .underline: line(.underlineStyle)
+        case .strike: line(.strikethroughStyle)
+        case .bullet: list(numbered: false)
+        case .numbered: list(numbered: true)
+        case .link: addingLink = true
+        case .clear: clear()
+        case .larger: size(min(font(current).pointSize + 2, 96))
+        case .smaller: size(max(font(current).pointSize - 2, 8))
+        case .left: focus(); view.alignLeft(nil)
+        case .center: focus(); view.alignCenter(nil)
+        case .right: focus(); view.alignRight(nil)
         }
     }
 
@@ -180,30 +252,30 @@ struct NotesCanvas: NSViewRepresentable {
 }
 
 struct NotesToolbar: View {
-    let document: NoteDocument
-    @State private var addingLink = false
+    @ObservedObject var document: NoteDocument
     @State private var address = ""
     private var url: URL? {
         guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         return url
     }
-    private func tool(_ icon: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).frame(width: 22, height: 22) }
-            .help(title).accessibilityLabel(title)
+    private func tool(_ icon: String, _ title: String, _ shortcut: NoteShortcut) -> some View {
+        Button { document.apply(shortcut) } label: { Image(systemName: icon).frame(width: 22, height: 22) }
+            .help("\(title) (\(shortcut.label))").accessibilityLabel(title)
     }
     var body: some View {
         HStack(spacing: 3) {
-            tool("bold", "Полужирный") { document.trait(.boldFontMask) }
-            tool("italic", "Курсив") { document.trait(.italicFontMask) }
-            tool("underline", "Подчёркивание") { document.line(.underlineStyle) }
-            tool("strikethrough", "Зачёркивание") { document.line(.strikethroughStyle) }
+            tool("bold", "Полужирный", .bold)
+            tool("italic", "Курсив", .italic)
+            tool("underline", "Подчёркивание", .underline)
+            tool("strikethrough", "Зачёркивание", .strike)
             Divider()
             Menu {
                 ForEach([11, 14, 16, 20, 24, 32], id: \.self) { size in
                     Button("\(size) пт") { document.size(CGFloat(size)) }
                 }
-            } label: { Image(systemName: "textformat.size") }.help("Размер текста")
+            } label: { Image(systemName: "textformat.size") }
+                .help("Размер текста (\(NoteShortcut.larger.label) / \(NoteShortcut.smaller.label))")
             Menu {
                 Button("Основной") { document.attribute(.foregroundColor, value: nil) }
                 Button("Красный") { document.attribute(.foregroundColor, value: NSColor.systemRed) }
@@ -217,23 +289,23 @@ struct NotesToolbar: View {
                 Button("Убрать выделение") { document.attribute(.backgroundColor, value: nil) }
             } label: { Image(systemName: "highlighter") }.help("Цвет маркера")
             Divider()
-            tool("list.bullet", "Маркированный список") { document.list(numbered: false) }
-            tool("list.number", "Нумерованный список") { document.list(numbered: true) }
+            tool("list.bullet", "Маркированный список", .bullet)
+            tool("list.number", "Нумерованный список", .numbered)
             Menu {
-                Button("По левому краю") { document.view.alignLeft(nil) }
-                Button("По центру") { document.view.alignCenter(nil) }
-                Button("По правому краю") { document.view.alignRight(nil) }
+                Button("По левому краю (\(NoteShortcut.left.label))") { document.apply(.left) }
+                Button("По центру (\(NoteShortcut.center.label))") { document.apply(.center) }
+                Button("По правому краю (\(NoteShortcut.right.label))") { document.apply(.right) }
             } label: { Image(systemName: "text.alignleft") }.help("Выравнивание")
-            tool("link", "Добавить ссылку") { address = ""; addingLink = true }
-                .popover(isPresented: $addingLink) {
+            tool("link", "Добавить ссылку", .link)
+                .popover(isPresented: $document.addingLink) {
                     VStack(alignment: .leading) {
                         TextField("https://…", text: $address)
                         Button("Вставить ссылку") {
-                            if let url { addingLink = false; document.link(url) }
+                            if let url { document.addingLink = false; document.link(url) }
                         }.disabled(url == nil).keyboardShortcut(.defaultAction)
-                    }.padding().frame(width: 260)
+                    }.padding().frame(width: 260).onAppear { address = "" }
                 }
-            tool("eraser", "Очистить форматирование") { document.clear() }
+            tool("eraser", "Очистить форматирование", .clear)
             Spacer(minLength: 0)
         }.buttonStyle(.borderless).fixedSize(horizontal: false, vertical: true)
     }

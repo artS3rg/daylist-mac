@@ -7,12 +7,21 @@ func checkNotes() throws {
     var entry = try JSONDecoder().decode(Entry.self, from: Data(json.utf8))
     let doc = NoteDocument(entry)
     precondition(doc.view.string == "Один\nДва 🐷")
+    precondition(!doc.hasChanges)
     doc.view.setSelectedRange(NSRange(location: 0, length: 4))
-    doc.trait(.boldFontMask)
-    doc.trait(.italicFontMask)
-    doc.line(.underlineStyle)
+    let shortcuts: [(String, NSEvent.ModifierFlags, NoteShortcut)] = [
+        ("b", .command, .bold), ("ш", .command, .italic), ("u", .command, .underline),
+        ("X", [.command, .shift], .strike), ("\u{F700}", [.command, .option], .larger)
+    ]
+    for (key, flags, expected) in shortcuts {
+        let shortcut = NoteShortcut.match(key: key, modifiers: flags)
+        precondition(shortcut == expected)
+        doc.apply(expected)
+    }
+    precondition(doc.hasChanges)
+    precondition(NoteShortcut.match(key: "x", modifiers: .command) == nil)
     doc.view.setSelectedRange(NSRange(location: 0, length: (doc.view.string as NSString).length))
-    doc.list(numbered: true)
+    doc.apply(.numbered)
     precondition(doc.view.string == "1. Один\n2. Два 🐷")
     try entry.setNotes(doc.view.attributedString())
     let copy = try JSONDecoder().decode(Entry.self, from: JSONEncoder().encode(entry))
@@ -22,4 +31,15 @@ func checkNotes() throws {
     let traits = NSFontManager.shared.traits(of: attrs[.font] as! NSFont)
     precondition(traits.contains(.boldFontMask) && traits.contains(.italicFontMask))
     precondition((attrs[.underlineStyle] as? NSNumber)?.intValue == 1)
+    precondition((attrs[.strikethroughStyle] as? NSNumber)?.intValue == 1)
+    precondition((attrs[.font] as? NSFont)?.pointSize == 16)
+
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let location = folder.appendingPathComponent("tasks.json")
+    let notebook = Notebook(url: location)
+    let other = Entry(title: "Другая задача")
+    precondition(notebook.save(copy) && notebook.save(other))
+    precondition(notebook.remove(copy.id))
+    precondition(Notebook(url: location).entries == [other])
 }

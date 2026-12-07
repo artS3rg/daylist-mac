@@ -16,36 +16,52 @@ final class Notebook: ObservableObject {
     @Published private(set) var entries: [Entry] = []
     @Published var problem: String?
     @Published private(set) var readable = true
-    private let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    private let url: URL
+    private static let defaultURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Daylist/tasks.json")
 
-    init() {
+    init(url: URL? = nil) {
+        self.url = url ?? Self.defaultURL
         do {
-            entries = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))
+            entries = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: self.url))
         } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
             // A new notebook starts empty.
         } catch {
             readable = false
-            problem = "Не удалось прочитать список задач. Файл сохранён по адресу " + url.path
+            problem = "Не удалось прочитать список задач. Файл сохранён по адресу " + self.url.path
         }
     }
 
     @discardableResult
     func save(_ entry: Entry) -> Bool {
-        guard readable else { return false }
         var updated = entries
         if let index = updated.firstIndex(where: { $0.id == entry.id }) {
             updated[index] = entry
         } else {
             updated.insert(entry, at: 0)
         }
+        return persist(updated)
+    }
+
+    func remove(_ id: Entry.ID) -> Bool {
+        persist(entries.filter { $0.id != id })
+    }
+
+    func takeProblem() -> String {
+        let message = problem ?? "Не удалось сохранить список задач."
+        problem = nil
+        return message
+    }
+
+    private func persist(_ updated: [Entry]) -> Bool {
+        guard readable else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(updated).write(to: url, options: .atomic)
             entries = updated
             return true
         } catch {
-            problem = "Не удалось сохранить задачу. " + error.localizedDescription
+            problem = "Не удалось сохранить список задач. " + error.localizedDescription
             return false
         }
     }
@@ -197,6 +213,35 @@ private enum Pig: String, CaseIterable {
     }
 }
 
+private struct LaptopPigButton: View {
+    let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tap = 0
+    @State private var hopping = false
+
+    var body: some View {
+        Button {
+            tap += 1
+        } label: {
+            Pig.laptop.illustration(size: size)
+                .scaleEffect(hopping && !reduceMotion ? 1.12 : 1)
+                .rotationEffect(.degrees(hopping && !reduceMotion ? -9 : 0))
+                .offset(y: hopping && !reduceMotion ? -6 : 0)
+                .opacity(hopping && reduceMotion ? 0.65 : 1)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Подбодрить свинку")
+        .task(id: tap) {
+            guard tap > 0 else { return }
+            withAnimation(.easeOut(duration: 0.13)) { hopping = true }
+            do { try await Task.sleep(nanoseconds: 135_000_000) }
+            catch { return }
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.48)) { hopping = false }
+        }
+    }
+}
+
 struct NotebookView: View {
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage("accent") private var accent = Accent.green
@@ -211,7 +256,7 @@ struct NotebookView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
-                Pig.laptop.illustration(size: 62)
+                LaptopPigButton(size: 62)
                 VStack(alignment: .leading, spacing: 6) {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
                         Text(context.date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "ru_RU"))))
@@ -323,11 +368,17 @@ struct NotebookView: View {
         .frame(minWidth: 490, minHeight: 400)
         .sheet(item: $draft) { item in
             Editor(entry: item, isNew: !book.entries.contains { $0.id == item.id }) { updated in
-                if book.save(updated) {
-                    completed = updated.done
-                    draft = nil
-                }
-            }.tint(accent.color).preferredColorScheme(appearance.scheme)
+                guard book.save(updated) else { return book.takeProblem() }
+                completed = updated.done
+                draft = nil
+                return nil
+            } remove: {
+                guard book.remove(item.id) else { return book.takeProblem() }
+                draft = nil
+                return nil
+            }
+            .interactiveDismissDisabled()
+            .tint(accent.color).preferredColorScheme(appearance.scheme)
         }
         .tint(accent.color)
         .preferredColorScheme(appearance.scheme)
@@ -358,25 +409,36 @@ struct NotebookView: View {
 }
 
 struct Editor: View {
+    private enum Confirmation: String, Identifiable {
+        case discard = "Отменить изменения?"
+        case delete = "Удалить задачу?"
+        var id: String { rawValue }
+    }
+
     @State var entry: Entry
     @StateObject private var document: NoteDocument
     @State private var formatError: String?
+    @State private var confirmation: Confirmation?
+    let originalTitle: String
     let isNew: Bool
-    let commit: (Entry) -> Void
+    let commit: (Entry) -> String?
+    let remove: () -> String?
     @Environment(\.dismiss) private var dismiss
     @FocusState private var titleFocused: Bool
 
-    init(entry: Entry, isNew: Bool, commit: @escaping (Entry) -> Void) {
+    init(entry: Entry, isNew: Bool, commit: @escaping (Entry) -> String?, remove: @escaping () -> String?) {
         _entry = State(initialValue: entry)
         _document = StateObject(wrappedValue: NoteDocument(entry))
+        originalTitle = entry.title
         self.isNew = isNew
         self.commit = commit
+        self.remove = remove
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Pig.laptop.illustration(size: 40)
+                LaptopPigButton(size: 40)
                 Text(isNew ? "Новая задача" : "Редактирование").font(.system(size: 26, design: .serif))
             }
             Text("Название").font(.headline)
@@ -390,14 +452,20 @@ struct Editor: View {
             }.overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.secondary.opacity(0.35)))
             if let formatError { Text(formatError).foregroundStyle(.red) }
             HStack {
+                if !isNew {
+                    Button("Удалить задачу", role: .destructive) { confirmation = .delete }
+                }
                 Spacer()
-                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Отмена") {
+                    if entry.title != originalTitle || document.hasChanges { confirmation = .discard }
+                    else { dismiss() }
+                }.keyboardShortcut(.cancelAction)
                 Button("Сохранить") {
                     var updated = entry
                     updated.title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
                     do {
                         try updated.setNotes(document.view.attributedString())
-                        commit(updated)
+                        formatError = commit(updated)
                     } catch {
                         formatError = "Не удалось сохранить описание. " + error.localizedDescription
                     }
@@ -405,5 +473,17 @@ struct Editor: View {
                     .disabled(entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(24).frame(width: 540).onAppear { titleFocused = true }
+            .alert(item: $confirmation) { action in
+                switch action {
+                case .discard:
+                    Alert(title: Text(action.rawValue), message: Text("Несохранённые изменения пропадут."),
+                          primaryButton: .cancel(Text("Продолжить редактирование")),
+                          secondaryButton: .destructive(Text("Отменить изменения")) { dismiss() })
+                case .delete:
+                    Alert(title: Text(action.rawValue), message: Text("Задача будет удалена навсегда."),
+                          primaryButton: .cancel(Text("Оставить задачу")),
+                          secondaryButton: .destructive(Text("Удалить")) { formatError = remove() })
+                }
+            }
     }
 }
