@@ -2,6 +2,9 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 import UserNotifications
+#if DAYLIST_SPARKLE
+import Sparkle
+#endif
 
 struct Entry: Identifiable, Codable, Equatable {
     var id = UUID()
@@ -151,10 +154,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
 struct DaylistApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    #if DAYLIST_SPARKLE
+    private let updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+    #endif
     var body: some Scene {
         Window("Дела", id: "notebook") { NotebookView() }
             .windowStyle(.hiddenTitleBar)
             .defaultSize(width: 640, height: 620)
+            #if DAYLIST_SPARKLE
+            .commands {
+                CommandGroup(after: .appInfo) { CheckForUpdates(updater: updates.updater) }
+            }
+            #endif
     }
 }
 

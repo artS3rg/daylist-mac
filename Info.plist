@@ -7,8 +7,14 @@
     <key>CFBundleExecutable</key><string>Daylist</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>Daylist.icns</string>
-    <key>CFBundleShortVersionString</key><string>1.4.2</string>
-    <key>CFBundleVersion</key><string>8</string>
+    <key>CFBundleShortVersionString</key><string>1.5.0</string>
+    <key>CFBundleVersion</key><string>9</string>
+    <key>SUFeedURL</key><string>https://github.com/artS3rg/daylist-mac/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>N5uHt2B0FfqcGVHq6roSqm4UiaTacgK3cKzPniKtQDw=</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUAllowsAutomaticUpdates</key><false/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
     <key>CFBundleDevelopmentRegion</key><string>ru</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>

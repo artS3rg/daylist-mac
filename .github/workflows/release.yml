@@ -18,31 +18,34 @@ permissions:
   contents: write
 jobs:
   release:
+    concurrency: release-${{ inputs.tag || github.ref_name }}
     runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.tag || github.ref }}
+      - name: Fetch pinned Sparkle framework
+        run: |
+          bash fetch-sparkle.sh "$RUNNER_TEMP/sparkle"
+          echo "DAYLIST_SPARKLE_DIR=$RUNNER_TEMP/sparkle" >> "$GITHUB_ENV"
       - name: Build and verify app bundle
         run: |
           app="$RUNNER_TEMP/Дела.app"
           xcrun swiftc -D TEST_REMINDERS -swift-version 5 -parse-as-library Daylist.swift RichNotes.swift WakeReminders.swift Tests/*.swift -o "$RUNNER_TEMP/check"
           "$RUNNER_TEMP/check"
           bash build.sh "$app"
-          ditto -c -k --keepParent "$app" Daylist-Apple-Silicon.zip
+          ditto -c -k --sequesterRsrc --keepParent "$app" Daylist-Apple-Silicon.zip
           ditto -x -k Daylist-Apple-Silicon.zip /Applications
           installed="/Applications/Дела.app"
-          codesign --verify --strict "$installed"
+          codesign --verify --deep --strict "$installed"
           for asset in Angry.png Planner.png Laptop.png Painter.png Icon.png Daylist.icns; do
             test -s "$installed/Contents/Resources/$asset"
           done
           if [[ "$(uname -m)" == x86_64 ]]; then
             # Keep the packaged app arm64. Use a native executable only in the
             # extracted test copy when Apple Silicon runners are unavailable.
-            xcrun swiftc -swift-version 5 -parse-as-library -O -target x86_64-apple-macos13.0 Daylist.swift RichNotes.swift WakeReminders.swift -o "$installed/Contents/MacOS/Daylist"
-            codesign --force --sign - "$installed"
-            codesign --verify --strict "$installed"
+            bash build.sh "$installed" x86_64
           fi
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$installed"
           "$installed/Contents/MacOS/Daylist" --check-background
@@ -73,4 +76,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-        run: gh release create "$RELEASE_TAG" Daylist-Apple-Silicon.zip --verify-tag --title "Дела ${RELEASE_TAG#v}" --notes-file RELEASE.md
+          SPARKLE_EDDSA_SEED: ${{ secrets.SPARKLE_EDDSA_SEED }}
+        run: bash publish.sh
