@@ -173,7 +173,10 @@ final class NoteDocument: ObservableObject {
     func size(_ size: CGFloat) {
         transform { attrs in
             var next = attrs
-            next[.font] = NSFontManager.shared.convert(self.font(attrs), toSize: size)
+            let original = self.font(attrs)
+            let descriptor = original.fontDescriptor.addingAttributes([.size: size])
+            next[.font] = NSFont(descriptor: descriptor, size: size)
+                ?? NSFont.systemFont(ofSize: size)
             return next
         }
     }
